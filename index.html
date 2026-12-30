@@ -97,6 +97,8 @@
             <option>K-means</option>
             <option>Median cut</option>
             <option>Sorted grid</option>
+            <option>FLAS</option>
+            <option>SOM</option>
           </select>
           <svg><use href="#down" /></svg>
         </label>
@@ -104,6 +106,13 @@
           >Clusters <output for="amount" id="count">32</output>
           <input type="range" min="2" max="96" value="32" id="amount" aria-label="Clusters" />
         </label>
+        <div
+          id="metric"
+          title="Mean OKLab distance between adjacent pixels × 100. Lower means smoother local transitions."
+          hidden
+        >
+          Neighbor ΔE <span id="score" aria-live="polite">—</span>
+        </div>
         <div id="instructions" hidden>Drag to rotate</div>
       </div>
       <div class="zoom">
@@ -133,6 +142,16 @@
       <p>
         Each pixel gets its own spot. Nearby groups tend to have similar colors. Gaps and axes have no
         fixed units. Choose <b>Sorted grid</b> for a compact, one-cell-per-pixel arrangement.
+      </p>
+      <p>
+        <b>FLAS</b> (Fast Linear Assignment Sorting) rearranges up to eight pixels at a time to match
+        local color averages. <b>SOM</b> (self-organizing map) learns a sheet of similar shades, then
+        fits every original pixel into its own cell.
+      </p>
+      <p>
+        <b>Neighbor ΔE</b> is the average OKLab distance between horizontal and vertical neighbors,
+        multiplied by 100. A lower value means smoother local transitions. Compare grids of the same
+        image.
       </p>
       <h3>3D Space</h3>
       <p>

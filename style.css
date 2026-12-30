@@ -283,7 +283,8 @@ label svg {
   border-radius: 17px;
   padding: 17px 0;
 }
-label {
+label,
+#metric {
   position: relative;
   display: grid;
   gap: 6px;
@@ -293,6 +294,7 @@ label {
   padding: 0 23px;
 }
 label + label,
+#metric,
 #instructions {
   border-left: 1px solid var(--line);
 }
@@ -411,7 +413,8 @@ b {
   float: right;
 }
 @media (max-width: 1020px) {
-  label {
+  label,
+  #metric {
     padding: 0 15px;
   }
   label svg,
@@ -497,7 +500,8 @@ b {
     width: 100%;
     justify-content: space-evenly;
   }
-  label {
+  label,
+  #metric {
     padding: 0 3vw;
     font-size: 11px;
     flex: auto;
@@ -588,7 +592,8 @@ b {
   #source svg {
     display: none;
   }
-  label {
+  label,
+  #metric {
     padding: 0 7px;
   }
   label svg,
@@ -602,4 +607,21 @@ b {
     width: 28%;
   }
 }
-.modes span { margin-left: 0.28em; }
+.modes span {
+  margin-left: 0.28em;
+}
+
+#metric {
+  white-space: nowrap;
+}
+#score {
+  color: #f3f3f3;
+  font-size: 14px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 360px) {
+  #metric {
+    font-size: 10px;
+  }
+}

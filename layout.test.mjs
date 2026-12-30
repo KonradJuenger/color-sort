@@ -1,9 +1,10 @@
+import { assignmentSolver } from './advanced.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { coordinates, layout } from './layout.js'
 
 const models = ['RGB', 'OKLab', 'CIELAB', 'HSV']
-const methods = ['K-means', 'Median cut', 'Sorted grid']
+const methods = ['K-means', 'Median cut', 'Sorted grid', 'SOM', 'FLAS']
 const sample = Uint8ClampedArray.from({ length: 997 * 4 }, (_, i) =>
   i % 4 === 3 ? 255 : (i * 17 + (i % 37)) % 256,
 )
@@ -53,23 +54,47 @@ test('two separated shades produce two k-means groups, including repeats', () =>
   assert.equal(labels[0], labels[2])
   assert.notEqual(labels[0], labels[1])
 })
-test('sorted grid reduces mean adjacent OKLab distance versus input order', () => {
-  const { xy, width, height } = layout(sample, 'OKLab', 'Sorted grid')
-  const v = coordinates(sample, 'OKLab')
-  function mean(sorted) {
-    const cells = Array(width * height).fill(-1)
-    for (let i = 0; i < sample.length / 4; i++)
-      cells[sorted ? xy[i * 2] + width * xy[i * 2 + 1] : i] = 3 * i
-    let sum = 0,
-      count = 0
-    cells.forEach((a, i) => {
-      for (const b of [i % width ? cells[i - 1] : -1, cells[i + width]])
-        if (a >= 0 && b >= 0) {
-          sum += Math.hypot(v[a] - v[b], v[a + 1] - v[b + 1], v[a + 2] - v[b + 2])
-          count++
-        }
-    })
-    return sum / count
+for (const method of ['Sorted grid', 'SOM', 'FLAS'])
+  test(method + ' reduces mean adjacent OKLab distance versus input order', () => {
+    const { xy, width, height, neighborDelta } = layout(sample, 'OKLab', method)
+    const v = coordinates(sample, 'OKLab')
+    function mean(sorted) {
+      const cells = Array(width * height).fill(-1)
+      for (let i = 0; i < sample.length / 4; i++)
+        cells[sorted ? xy[i * 2] + width * xy[i * 2 + 1] : i] = 3 * i
+      let sum = 0,
+        count = 0
+      cells.forEach((a, i) => {
+        for (const b of [i % width ? cells[i - 1] : -1, cells[i + width]])
+          if (a >= 0 && b >= 0) {
+            sum += Math.hypot(v[a] - v[b], v[a + 1] - v[b + 1], v[a + 2] - v[b + 2])
+            count++
+          }
+      })
+      return sum / count
+    }
+    assert.ok(mean(true) < mean(false) * 0.5)
+    assert.ok(Math.abs(mean(true) * 100 - neighborDelta) < 1e-8)
+  })
+test('assignment solver finds the exact minimum even with ties and partial groups', () => {
+  const solve = assignmentSolver(8)
+  for (const n of [8, 2, 6, 3, 7, 4, 5]) {
+    const cost = Array.from({ length: n * n }, (_, i) => (i * i + 17 * i + 9) % 11)
+    const order = Array.from(solve(cost, n).subarray(0, n))
+    assert.equal(new Set(order).size, n)
+    const total = order.reduce((sum, row, col) => sum + cost[row * n + col], 0)
+    function optimal(col, mask) {
+      if (col === n) return 0
+      let min = Infinity
+      for (let i = 0; i < n; i++)
+        if (!(mask & (1 << i)))
+          min = Math.min(min, cost[i * n + col] + optimal(col + 1, mask | (1 << i)))
+      return min
+    }
+    assert.equal(total, optimal(0, 0))
   }
-  assert.ok(mean(true) < mean(false) * 0.5)
+})
+test('scores compare all grids in OKLab, even when sorting RGB', () => {
+  const result = layout(new Uint8Array([0, 0, 0, 255, 255, 255, 255, 255]), 'RGB', 'FLAS', 0)
+  assert.ok(Math.abs(result.neighborDelta - 100) < 0.001)
 })

@@ -1,3 +1,4 @@
+import { somEmbedding, localAssignments } from './advanced.js'
 // The pixel index always refers to the decoded image. Only coordinates change.
 const linear = Float64Array.from({ length: 256 }, (_, i) => {
   const x = i / 255
@@ -169,10 +170,9 @@ function medianCut(v, k) {
   return labels
 }
 
-// A small, pairwise variant of linear assignment sorting. Fix a smoothed
-// target at each slot, then exchange two occupants only if their total
+// Fix a smoothed target in each slot. Reassign occupants to reduce total
 // squared error falls. Targets are never used as output colors.
-function refineGrid(v, xy, w, h) {
+function refineGrid(v, xy, w, h, method, lab, progress) {
   const n = v.length / 3,
     random = randomGenerator()
   const at = new Int32Array(w * h).fill(-1)
@@ -180,15 +180,33 @@ function refineGrid(v, xy, w, h) {
   const targets = new Float32Array(at.length * 3)
   const sums = new Float64Array((w + 1) * (h + 1))
   const stride = w + 1
-  for (let r = Math.max(1, w >> 4); r >= 1; r = Math.floor(r * (n > 500000 ? 0.32 : 0.6))) {
-    // Integral images make every box mean constant-time. Use pixel zero
-    // for sparse boundary padding during smoothing only.
+  // Empty slots never move. Count occupied cells once for masked box means.
+  const mask = n === at.length ? null : new Uint32Array(sums.length)
+  if (mask)
+    for (let y = 0; y < h; y++) {
+      let row = 0
+      for (let x = 0; x < w; x++) {
+        if (at[y * w + x] >= 0) row++
+        mask[(y + 1) * stride + x + 1] = row + mask[y * stride + x + 1]
+      }
+    }
+  const advanced = method !== 'Sorted grid'
+  const assign = advanced && localAssignments(v, at, w, h, random)
+  const decay = n > 500000 ? 0.32 : advanced ? 0.78 : 0.6
+  const start =
+    method === 'SOM' ? Math.min(5, Math.max(1, w >> 5)) : Math.max(1, w >> (method === 'FLAS' ? 2 : 4))
+  const radii = []
+  for (let r = start; r >= 1; r = Math.floor(r * decay)) radii.push(r)
+  if (advanced && n <= 500000) radii.push(1, 1)
+  for (const [index, r] of radii.entries()) {
+    progress?.('Refining grid · ' + (index + 1) + ' / ' + radii.length)
+    // Integral images make every box mean constant-time.
     for (let d = 0; d < 3; d++) {
       for (let y = 0; y < h; y++) {
         let row = 0
         for (let x = 0; x < w; x++) {
           const i = at[y * w + x]
-          row += v[3 * (i < 0 ? 0 : i) + d]
+          if (i >= 0) row += v[3 * i + d]
           sums[(y + 1) * stride + x + 1] = row + sums[y * stride + x + 1]
         }
       }
@@ -198,11 +216,19 @@ function refineGrid(v, xy, w, h) {
         for (let x = 0; x < w; x++) {
           const l = Math.max(0, x - r),
             u = Math.min(w, x + r + 1)
+          const count = mask
+            ? mask[b * stride + u] - mask[b * stride + l] - mask[a * stride + u] + mask[a * stride + l]
+            : (u - l) * (b - a)
           targets[3 * (y * w + x) + d] =
             (sums[b * stride + u] - sums[b * stride + l] - sums[a * stride + u] + sums[a * stride + l]) /
-            ((u - l) * (b - a))
+            (count || 1)
         }
       }
+    }
+    if (assign) {
+      assign(targets, r)
+      if (n <= 500000) assign(targets, r)
+      continue
     }
     for (let t = 0; t < Math.min(3 * n, 600000); t++) {
       const p = Math.floor(random() * at.length)
@@ -222,14 +248,29 @@ function refineGrid(v, xy, w, h) {
       }
     }
   }
+  let sum = 0,
+    pairs = 0
+  function measure(i, j) {
+    if (j < 0) return
+    const p = i * 3,
+      q = j * 3
+    sum += Math.sqrt(
+      (lab[p] - lab[q]) ** 2 + (lab[p + 1] - lab[q + 1]) ** 2 + (lab[p + 2] - lab[q + 2]) ** 2,
+    )
+    pairs++
+  }
   for (let p = 0; p < at.length; p++) {
     if (at[p] < 0) continue
+    if (p % w) measure(at[p], at[p - 1])
+    if (p >= w) measure(at[p], at[p - w])
     xy[2 * at[p]] = p % w
     xy[2 * at[p] + 1] = Math.floor(p / w)
   }
+  return pairs ? (100 * sum) / pairs : null
 }
 
-function grid(v) {
+function grid(v, method, lab, progress) {
+  const pos = method === 'SOM' ? somEmbedding(v, randomGenerator()) : null
   const n = v.length / 3,
     width = Math.min(n, Math.ceil(Math.sqrt(n * 1.5))),
     height = Math.ceil(n / width)
@@ -245,7 +286,8 @@ function grid(v) {
     const vertical = w > h,
       cut = (vertical ? w : h) >> 1
     const size = vertical ? cut * h : w * cut
-    const [a, b] = split(v, ids, widest(v, ids).axis, Math.min(size, ids.length))
+    const axis = pos ? (vertical ? 0 : 1) : widest(v, ids).axis
+    const [a, b] = split(pos || v, ids, axis, Math.min(size, ids.length))
     if (vertical) {
       fill(a, x, y, cut, h)
       fill(b, x + cut, y, w - cut, h)
@@ -261,8 +303,8 @@ function grid(v) {
     width,
     height,
   )
-  refineGrid(v, xy, width, height)
-  return { xy, width, height }
+  const neighborDelta = refineGrid(v, xy, width, height, method, lab, progress)
+  return { xy, width, height, neighborDelta }
 }
 
 // Place cluster centers by relaxing pairwise color-distance stresses with
@@ -294,10 +336,11 @@ function arrange(groups) {
   }
 }
 
-export function layout(data, model, method, k) {
+export function layout(data, model, method, k, progress) {
   const v = coordinates(data, model)
   if (method === '3D') return { v }
-  if (method === 'Sorted grid') return grid(v)
+  if (['Sorted grid', 'FLAS', 'SOM'].includes(method))
+    return grid(v, method, model === 'OKLab' ? v : coordinates(data, 'OKLab'), progress)
   const random = randomGenerator(),
     n = data.length / 4
   const labels = method === 'K-means' ? kmeans(v, k, random) : medianCut(v, k)

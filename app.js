@@ -62,7 +62,7 @@ function draw() {
     oy = H / 2 + panY * dpr
   const { v, xy, width, height } = result,
     colors = image.colors
-  const grid = method.value === 'Sorted grid'
+  const grid = 'neighborDelta' in result
   const mobile = W < H
   scale = v
     ? (Math.min(W, H) * 0.83 * zoom) / result.span
@@ -160,15 +160,21 @@ function compute() {
   worker?.terminate()
   tip.hidden = true
   result = null
+  $('score').textContent = '—'
   $('save').disabled = true
   clearTimeout(timer)
   timer = setTimeout(() => notify('Sorting pixels…', 0), 300)
   worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' })
   worker.onmessage = ({ data, target }) => {
     if (target !== worker) return
+    if (data.progress) {
+      if (!status.hidden) status.textContent = data.progress
+      return
+    }
     clearTimeout(timer)
     status.hidden = true
     result = data
+    if (data.neighborDelta != null) $('score').textContent = data.neighborDelta.toFixed(2)
     if (data.clusters && data.clusters < +amount.value)
       notify('Found ' + data.clusters + (data.clusters === 1 ? ' group' : ' groups') + ' for this image')
     const v = data.v
@@ -203,7 +209,9 @@ function mode(space) {
   $('flat').setAttribute('aria-pressed', !space)
   $('space').setAttribute('aria-pressed', space)
   $('methodField').hidden = space
-  $('quantity').hidden = space || method.value === 'Sorted grid'
+  const grid = ['Sorted grid', 'FLAS', 'SOM'].includes(method.value)
+  $('quantity').hidden = space || grid
+  $('metric').hidden = space || !grid
   $('instructions').hidden = !space
   compute()
 }
